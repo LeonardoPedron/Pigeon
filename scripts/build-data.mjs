@@ -170,6 +170,18 @@ function addBuilding(t, outer, holes, id) {
   if (t['addr:housenumber']) b.a = [t['addr:street'] || '', t['addr:housenumber']];
   const col = t['building:colour'] || t['building:color'];
   if (col) b.c = col;
+  // materiali e tetto reali, quando mappati
+  const MAT = { brick: 'b', stone: 's', wood: 'w', metal: 'm', concrete: 'c', glass: 'g', plaster: 'p', timber_framing: 'w', plastic: 'm' };
+  if (MAT[t['building:material']]) b.mt = MAT[t['building:material']];
+  const rc = t['roof:colour'] || t['roof:color'];
+  if (rc) b.rc = rc;
+  const RM = { roof_tiles: 't', tiles: 't', metal: 'm', concrete: 'c', glass: 'g', tar_paper: 'c', slate: 's', eternit: 'e', asbestos: 'e', solar_panels: 'v', grass: 'v' };
+  if (RM[t['roof:material']]) b.rm = RM[t['roof:material']];
+  if (t['roof:levels']) b.rl = parseFloat(t['roof:levels']) || undefined;
+  const yr = parseInt(t.start_date || t.year_of_construction || '', 10);
+  if (t.historic || t.heritage || (yr && yr < 1920)) b.hi = 1;
+  if (t.shop) b.shop = t.shop;
+  if (t.cuisine) b.cu = t.cuisine.split(';')[0];
   if (t.shop || t.amenity || t.office || t.craft || t.tourism) b.poi = t.shop || t.amenity || t.office || t.craft || t.tourism;
   if (t.amenity === 'place_of_worship' || kind === 'church') b.poi = b.poi || 'place_of_worship';
   buildings.push(b);
@@ -330,10 +342,82 @@ for (const n of nodes.values()) {
   const x = px(+n.lon), z = pz(+n.lat);
   for (const i of nearB(x, z)) {
     const b = buildings[i];
-    if (b && pointInPoly(x, z, b.p)) { b.sign = name; b.signT = type; if (b.k === 'house' || b.k === 'apartments' || b.k === 'villa') b.shopfront = 1; break; }
+    if (b && pointInPoly(x, z, b.p)) { b.sign = name; b.signT = type; if (t.shop) b.shop = t.shop; if (t.cuisine) b.cu = t.cuisine.split(';')[0]; if (t.brand) b.br = t.brand; if (b.k === 'house' || b.k === 'apartments' || b.k === 'villa') b.shopfront = 1; break; }
   }
 }
-for (const b of buildings) if (b.n && b.poi && !b.sign && !['place_of_worship'].includes(b.poi)) { b.sign = b.n; b.signT = b.poi; }
+for (const b of buildings) if (b.n && b.poi && !b.sign && !['place_of_worship'].includes(b.poi)) { b.sign = b.n; b.signT = b.shop ? 'shop' : b.poi; }
+// le insegne di un negozio con il tipo nella categoria generica
+for (const b of buildings) if (b.sign && b.signT === 'shop' && !b.shop) b.shop = 'yes';
+
+// ---------------------------------------------------------------- ingressi reali (entrance=*) sul perimetro degli edifici
+let entrances = 0;
+for (const n of nodes.values()) {
+  if (!n.tag) continue;
+  const t = tagsOf(n);
+  if (!t.entrance && !t.door) continue;
+  const x = px(+n.lon), z = pz(+n.lat);
+  let best = null, bd = 1.5;
+  for (const i of nearB(x, z)) {
+    const b = buildings[i];
+    for (let k = 0; k < b.p.length; k += 2) {
+      const j = (k + 2) % b.p.length;
+      const ax = b.p[k], az = b.p[k + 1], vx = b.p[j] - ax, vz = b.p[j + 1] - az;
+      const tt = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz || 1)));
+      const d = Math.hypot(x - ax - vx * tt, z - az - vz * tt);
+      if (d < bd) { bd = d; best = b; }
+    }
+  }
+  if (best && (!best.en || t.entrance === 'main')) { best.en = [r1(x), r1(z)]; entrances++; }
+}
+console.log('ingressi reali', entrances);
+
+// ---------------------------------------------------------------- Ville Venete (catalogo IRVV della Regione del Veneto)
+// Nel perimetro di ogni villa: l'edificio abitativo più grande è la villa padronale, gli annessi lunghi le barchesse.
+const VV = path.join(RAW, 'veneto', 'c0802011_villevenete.json');
+const villas = [];
+if (fs.existsSync(VV)) {
+  for (const f of JSON.parse(fs.readFileSync(VV, 'utf8')).features) {
+    const pr = f.properties;
+    if (!f.geometry) continue;
+    const polys = f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [f.geometry.coordinates];
+    for (const poly of polys) {
+      const ring = ringXZ(poly[0].map((c) => [c[1], c[0], null]));
+      if (ring.length < 6 || !anyIn(ring)) continue;
+      const [cx, cz] = centroid(ring);
+      const v = { n: pr.ogtd, sec: pr.rels || '', ad: pr.ubvdn || '', fr: pr.pvcf || '', p: ring, x: cx, z: cz };
+      // edifici nel perimetro (allargato di 6 m: il perimetro catastale a volte taglia la facciata)
+      const inside = [];
+      for (const i of nearB(cx, cz).concat(...[[-60, 0], [60, 0], [0, -60], [0, 60]].map(([dx, dz]) => nearB(cx + dx, cz + dz)))) {
+        const b = buildings[i];
+        if (inside.includes(b)) continue;
+        if (pointInPoly(b._c[0], b._c[1], ring)) inside.push(b);
+      }
+      const OK = (b) => !['shed', 'garage', 'canopy', 'greenhouse', 'church', 'chapel', 'tower', 'ruins'].includes(b.k) && b._a > 80;
+      let main = inside.filter(OK).sort((a, b) => b._a - a._a)[0];
+      // perimetro spostato rispetto alla pianta: l'edificio abitativo più vicino entro 25 m
+      if (!main) {
+        let bd = 25;
+        for (const i of nearB(cx, cz)) { const b = buildings[i]; const d = Math.hypot(b._c[0] - cx, b._c[1] - cz); if (OK(b) && d < bd) { bd = d; main = b; } }
+      }
+      // annessi della villa (barchesse, rustici): nel perimetro o entro 45 m dal corpo padronale
+      if (main) for (const i of nearB(main._c[0], main._c[1])) { const b = buildings[i]; if (!inside.includes(b) && Math.hypot(b._c[0] - main._c[0], b._c[1] - main._c[1]) < 45) inside.push(b); }
+      if (main) {
+        main.k = 'villa'; main.vv = { n: v.n, sec: v.sec }; main.hi = 1;
+        main.lv = Math.max(main.lv || 0, 3); main.h = r1(Math.max(main.h, 11.5)); main.r = 'h';
+        for (const b of inside) {
+          if (b === main || b._a < 60) continue;
+          const [x0, z0, x1, z1] = bboxOf(b.p);
+          const elong = Math.max(x1 - x0, z1 - z0) / Math.max(1, Math.min(x1 - x0, z1 - z0));
+          if ((['barn', 'farm'].includes(b.k) && elong > 1.5) || (['house', 'shed', 'canopy', 'industrial', 'garage'].includes(b.k) && elong > 2.2 && b._a > 80)) { b.k = 'barchessa'; b.lv = 2; b.h = r1(Math.max(b.h, 7.5)); b.r = 'g'; b.hi = 1; }
+          else if (['house', 'farm', 'apartments'].includes(b.k)) b.hi = 1;
+        }
+        v.b = 1;
+      }
+      villas.push(v);
+    }
+  }
+  console.log('Ville Venete', villas.length, 'di cui con edificio', villas.filter((v) => v.b).length, 'barchesse', buildings.filter((b) => b.k === 'barchessa').length);
+}
 for (const b of buildings) { delete b._t; delete b._a; delete b._id; delete b._c; }
 
 // indice spaziale per bounding box degli edifici (civici ANNCSU)
@@ -413,6 +497,11 @@ for (const w of ways.values()) {
   if (t.lanes) rd.l = parseInt(t.lanes) || undefined;
   if (t.surface) rd.s = t.surface;
   if (t.footway === 'sidewalk') rd.sw = 1;
+  const swt = t.sidewalk || t['sidewalk:both'];
+  if (swt) rd.sd = { both: 'b', left: 'l', right: 'r', no: 'n', none: 'n', separate: 'n' }[swt];
+  if (t['sidewalk:left'] === 'yes') rd.sd = rd.sd === 'r' ? 'b' : 'l';
+  if (t['sidewalk:right'] === 'yes') rd.sd = rd.sd === 'l' ? 'b' : 'r';
+  if (t.lit === 'yes') rd.lt = 1;
   if (t.layer) rd.y = parseInt(t.layer) || undefined;
   roads.push(rd);
 }
@@ -510,13 +599,28 @@ function areaClass(t) {
   return null;
 }
 const areas = [];
+// tipo di bosco e di frutteto, superficie delle aree pavimentate
+function areaExtra(a, t) {
+  const lt = t.leaf_type;
+  if (lt) a.lt = lt === 'needleleaved' ? 'n' : lt === 'mixed' ? 'm' : 'b';
+  const tr = (t.trees || t.produce || t.species || t.genus || '').toLowerCase();
+  if (/olive|olea/.test(tr)) a.tr = 'olive';
+  else if (/citrus|lemon/.test(tr)) a.tr = 'citrus';
+  if (a.c === 'paved') {
+    if (t.surface) a.s = t.surface;
+    if (t.amenity === 'parking') a.pk = 1;
+    if (t.name) a.n = t.name;
+  }
+  if (t.landuse === 'cemetery' || t.amenity === 'grave_yard') a.cem = 1;
+  return a;
+}
 for (const w of ways.values()) {
   const t = tagsOf(w);
   if (t.building) continue;
   const c = areaClass(t);
   if (!c || w.nd[0].ref !== w.nd[w.nd.length - 1].ref) continue;
   const p = ringXZ(wayLatLon(w));
-  if (p.length >= 6 && anyIn(p)) areas.push({ c, p });
+  if (p.length >= 6 && anyIn(p)) areas.push(areaExtra({ c, p }, t));
 }
 for (const r of rels.values()) {
   const t = tagsOf(r);
@@ -527,7 +631,7 @@ for (const r of rels.values()) {
   const inners = assembleRings(r.member.filter((m) => m.type === 'way' && m.role === 'inner').map((m) => ways.get(m.ref)).filter(Boolean));
   for (const o of outers) {
     const p = ringXZ(o);
-    if (p.length >= 6 && anyIn(p)) areas.push({ c, p, h: inners.map(ringXZ) });
+    if (p.length >= 6 && anyIn(p)) areas.push(areaExtra({ c, p, h: inners.map(ringXZ) }, t));
   }
 }
 // disegna prima le aree grandi
@@ -537,20 +641,11 @@ console.log('areas', areas.length);
 // ---------------------------------------------------------------- waterways, trees
 const WW = { river: 12, stream: 3, canal: 6, ditch: 1.5, drain: 1.5 };
 const waterways = [];
-const trees = [];
 for (const w of ways.values()) {
   const t = tagsOf(w);
   if (t.waterway in WW) {
     const flat = ringXZ(wayLatLon(w));
     if (flat.length >= 4 && anyIn(flat)) waterways.push({ t: t.waterway, p: flat, n: t.name });
-  }
-  if (t.natural === 'tree_row') {
-    const flat = ringXZ(wayLatLon(w));
-    for (let i = 0; i + 3 < flat.length; i += 2) {
-      const dx = flat[i + 2] - flat[i], dz = flat[i + 3] - flat[i + 1];
-      const L = Math.hypot(dx, dz), n = Math.floor(L / 8);
-      for (let k = 0; k <= n; k++) trees.push(r1(flat[i] + (dx * k) / Math.max(n, 1)), r1(flat[i + 1] + (dz * k) / Math.max(n, 1)));
-    }
   }
 }
 
@@ -619,7 +714,6 @@ for (const n of nodes.values()) {
   const t = tagsOf(n);
   const x = r1(px(+n.lon)), z = r1(pz(+n.lat));
   if (!inMargin(x, z)) continue;
-  if (t.natural === 'tree') trees.push(x, z);
   if (t['addr:housenumber']) addresses.push({ x, z, s: t['addr:street'] || t['addr:place'] || '', n: t['addr:housenumber'] });
   const type = t.shop ? 'shop:' + t.shop : t.amenity ? t.amenity : t.tourism ? 'tourism:' + t.tourism : t.craft ? 'craft:' + t.craft : t.office ? 'office' : t.historic ? 'historic:' + t.historic : t.place ? 'place:' + t.place : t.natural === 'peak' ? 'peak' : t.man_made ? 'man_made:' + t.man_made : null;
   if (!type) continue;
@@ -885,6 +979,110 @@ console.log('heightmap', hw, 'x', hh, 'min', hmin.toFixed(1), 'max', hmax.toFixe
 STATS.heightFromVenetoDTM = +((hmV) / (hw * hh)).toFixed(3);
 
 
+// ---------------------------------------------------------------- piazze
+// Le piazze reali del comune (vie OSM e civici ANNCSU che si chiamano Piazza/Largo): le aree pavimentate e i
+// parcheggi a meno di 25 m dalla loro strada o dai loro civici diventano la piazza, con il suo nome.
+const PIAZZA = /^(Piazza|Piazzale|Largo|Sagrato|Piazzetta)\b/i;
+const plazaPts = new Map();
+for (const r of roads) if (r.n && PIAZZA.test(r.n)) {
+  if (!plazaPts.has(r.n)) plazaPts.set(r.n, []);
+  for (const i of r.i) plazaPts.get(r.n).push(roadNodes[i * 2], roadNodes[i * 2 + 1]);
+}
+for (const a of addresses) if (a.s && PIAZZA.test(a.s) && !a.e) {
+  if (!plazaPts.has(a.s)) plazaPts.set(a.s, []);
+  plazaPts.get(a.s).push(a.x, a.z);
+}
+const plazas = [];
+// stessa piazza con due grafie (OSM "Piazza Marconi", ANNCSU "Piazza Guglielmo Marconi"): unisci alla grafia OSM
+const lastWord = (n) => normStreet(n).split(' ').pop();
+for (const [name, pts] of [...plazaPts]) {
+  for (const [other, op] of plazaPts) {
+    if (other === name || !plazaPts.has(name) || lastWord(other) !== lastWord(name)) continue;
+    const osmName = roads.some((r) => r.n === other) ? other : roads.some((r) => r.n === name) ? name : other.length < name.length ? other : name;
+    const drop = osmName === name ? other : name;
+    plazaPts.get(osmName).push(...plazaPts.get(drop));
+    plazaPts.delete(drop);
+  }
+}
+for (const [name, pts] of plazaPts) {
+  let cx = 0, cz = 0;
+  for (let i = 0; i < pts.length; i += 2) { cx += pts[i]; cz += pts[i + 1]; }
+  cx /= pts.length / 2; cz /= pts.length / 2;
+  const pl = { n: name, x: r1(cx), z: r1(cz), a: [] };
+  for (let k = 0; k < areas.length; k++) {
+    const ar = areas[k];
+    if (ar.c !== 'paved') continue;
+    let near = false;
+    for (let i = 0; i < ar.p.length && !near; i += 2) for (let j = 0; j < pts.length; j += 2) if (Math.hypot(ar.p[i] - pts[j], ar.p[i + 1] - pts[j + 1]) < 25) { near = true; break; }
+    if (!near && pointInPoly(cx, cz, ar.p)) near = true;
+    if (near && Math.abs(area(ar.p)) < 12000) { ar.pz = name; pl.a.push(k); }
+  }
+  plazas.push(pl);
+}
+console.log('piazze', plazas.map((p) => p.n + ' (' + p.a.length + ' aree)').join(', '));
+STATS.plazas = plazas.length;
+
+// ---------------------------------------------------------------- alberi: specie reale (OSM) o stimata dal contesto
+// 0 latifoglia (roverella, castagno, robinia), 1 cipresso, 2 pioppo cipressino, 3 pino domestico, 4 conifera (abete, cedro),
+// 5 olivo, 6 platano/tiglio da viale, 7 agrume/da frutto, 8 palma, 9 salice
+const SPECIES = [
+  [/cupress/i, 1], [/populus|pioppo/i, 2], [/pinus pinea|pino domestico|pinus/i, 3], [/abies|picea|cedrus|cedro|abete|larix|taxus/i, 4],
+  [/olea|olivo|ulivo/i, 5], [/platan|tilia|tiglio|aesculus|ippocastano|celtis|bagolaro|acer/i, 6], [/citrus|limon|malus|prunus|pyrus|ficus|fico|cachi|diospyros/i, 7],
+  [/palm|phoenix|trachycarpus|washingtonia|chamaerops/i, 8], [/salix|salice/i, 9], [/quercus|castanea|robinia|fraxinus|carpinus|ulmus|juglans|morus|betula/i, 0],
+];
+const treeNodes = [];
+for (const n of nodes.values()) {
+  if (!n.tag) continue;
+  const t = tagsOf(n);
+  if (t.natural !== 'tree') continue;
+  const x = r1(px(+n.lon)), z = r1(pz(+n.lat));
+  if (!inMargin(x, z)) continue;
+  treeNodes.push({ x, z, t });
+}
+for (const w of ways.values()) {
+  const t = tagsOf(w);
+  if (t.natural !== 'tree_row') continue;
+  const flat = ringXZ(wayLatLon(w));
+  for (let i = 0; i + 3 < flat.length; i += 2) {
+    const dx = flat[i + 2] - flat[i], dz = flat[i + 3] - flat[i + 1];
+    const L = Math.hypot(dx, dz), n = Math.floor(L / 8);
+    for (let k = 0; k <= n; k++) treeNodes.push({ x: r1(flat[i] + (dx * k) / Math.max(n, 1)), z: r1(flat[i + 1] + (dz * k) / Math.max(n, 1)), t, row: 1 });
+  }
+}
+const wwGrid = new Map();
+for (const w of waterways) for (let i = 0; i < w.p.length; i += 2) gridAdd(wwGrid, 40, w.p[i], w.p[i + 1], w.p[i], w.p[i + 1], [w.p[i], w.p[i + 1]]);
+const nearWater = (x, z, d) => { for (let gx = Math.floor((x - d) / 40); gx <= Math.floor((x + d) / 40); gx++) for (let gz = Math.floor((z - d) / 40); gz <= Math.floor((z + d) / 40); gz++) for (const [wx, wz] of wwGrid.get(gx + ',' + gz) || []) if (Math.hypot(wx - x, wz - z) < d) return true; return false; };
+const cemAreas = areas.filter((a) => a.cem);
+const trees = [];
+const treeStat = {};
+let treeKnown = 0;
+for (const { x, z, t, row } of treeNodes) {
+  const sp = [t.species, t['species:it'], t.genus, t.taxon, t['genus:it'], t.name].filter(Boolean).join(' ');
+  let type = -1;
+  for (const [re, k] of SPECIES) if (re.test(sp)) { type = k; break; }
+  if (type < 0 && t.leaf_type === 'needleleaved') type = 4;
+  if (type >= 0) treeKnown++;
+  if (type < 0) {
+    const r = hrand(Math.round(x * 10) ^ Math.round(z * 7), 5);
+    const villa = villas.find((v) => Math.abs(v.x - x) < 300 && Math.abs(v.z - z) < 300 && pointInPoly(x, z, v.p));
+    const lon = lon0 + x / KLON, lat = lat0 - z / KLAT;
+    const e = Number.isNaN(elevationBest(lat, lon)) ? elevation(lat, lon) : elevationBest(lat, lon);
+    const ns = nearestStreet(x, z, 9);
+    if (cemAreas.some((a) => pointInPoly(x, z, a.p))) type = 1;
+    else if (villa) type = r < 0.3 ? 1 : r < 0.5 ? 3 : r < 0.62 ? 4 : r < 0.7 ? 8 : 0;
+    else if (nearWater(x, z, 7)) type = r < 0.45 ? 9 : r < 0.75 ? 2 : 0;
+    else if (row || ns) type = row && r < 0.35 ? 2 : r < 0.7 ? 6 : r < 0.85 ? 1 : 0;
+    else if (e > 70) type = r < 0.85 ? 0 : 4;
+    else if (density(x, z) > 12) type = r < 0.3 ? 0 : r < 0.45 ? 7 : r < 0.58 ? 4 : r < 0.7 ? 1 : r < 0.8 ? 5 : r < 0.86 ? 8 : 6;
+    else type = r < 0.7 ? 0 : r < 0.85 ? 2 : 7;
+  }
+  treeStat[type] = (treeStat[type] || 0) + 1;
+  trees.push(x, z, type);
+}
+console.log('alberi', trees.length / 3, 'di cui con specie OSM', treeKnown, JSON.stringify(treeStat));
+STATS.trees = trees.length / 3;
+STATS.treesWithSpecies = treeKnown;
+
 // ---------------------------------------------------------------- output
 for (const b of buildings) delete b._bb;
 STATS.buildings = buildings.length;
@@ -913,6 +1111,9 @@ const world = {
   areas,
   waterways,
   trees,
+  treeStride: 3,
+  plazas,
+  villas: villas.map(({ n, sec, ad, fr, x, z, p }) => ({ n, sec, ad, fr, x: r1(x), z: r1(z), p })),
   barriers,
   power,
   furniture,

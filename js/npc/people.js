@@ -47,6 +47,14 @@ export class NPCManager {
     if (rec?.door) { px = rec.door.x + rec.door.nx * 1.2; pz = rec.door.z + rec.door.nz * 1.2; }
     let node = this.world.nearestNode(px, pz, 300);
     if (node >= 0 && !this.g.inMain(node, false)) node = this.nearestMain(px, pz, false);
+    // il punto di ritrovo non deve cadere dentro un altro edificio (centri densi): si sposta verso la strada
+    if (node >= 0 && this.world.buildingAt(px, pz)?.solid) {
+      const nx = this.g.x(node), nz = this.g.z(node);
+      for (let t = 0.1; t <= 1.001; t += 0.1) {
+        const qx = px + (nx - px) * t, qz = pz + (nz - pz) * t;
+        if (!this.world.buildingAt(qx, qz)?.solid) { px = qx; pz = qz; break; }
+      }
+    }
     return { x: px, z: pz, node, name, kind, indoor, r: r || 4, rec };
   }
 
@@ -419,6 +427,7 @@ export class NPCManager {
     const ang = r() * Math.PI * 2, d = r() * place.r;
     let x = place.x + Math.cos(ang) * d, z = place.z + Math.sin(ang) * d;
     if (this.world.buildingAt(x, z)) { x = place.x; z = place.z; }
+    if (this.world.buildingAt(x, z)?.solid && place.node >= 0) { x = this.g.x(place.node); z = this.g.z(place.node); }
     a.x = x; a.z = z;
   }
 
@@ -524,7 +533,9 @@ export class NPCManager {
             if (d < 0.15) a.wander = null;
             else {
               const s = Math.min(d, 0.6 * dt);
-              a.x += (dx / d) * s; a.z += (dz / d) * s;
+              const nx = a.x + (dx / d) * s, nz = a.z + (dz / d) * s;
+              if (this.world.buildingAt(nx, nz)?.solid) { a.wander = null; break; }
+              a.x = nx; a.z = nz;
               a.yaw = Math.atan2(dx, dz);
               a.phase += dt * 3;
             }
@@ -534,7 +545,7 @@ export class NPCManager {
             if (pl && r() < 0.6) {
               const ang = r() * Math.PI * 2, d = r() * pl.r;
               const x = pl.x + Math.cos(ang) * d, z = pl.z + Math.sin(ang) * d;
-              if (!this.world.buildingAt(x, z)) a.wander = [x, z];
+              if (!this.world.buildingAt(x, z) && !this.world.buildingAt((x + a.x) / 2, (z + a.z) / 2)) a.wander = [x, z];
             } else a.yaw += (r() - 0.5) * 2;
           }
           break;

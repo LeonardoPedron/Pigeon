@@ -1,6 +1,7 @@
 // Scarica dal GeoServer della Regione del Veneto (IDT, licenza IODL 2.0)
 // (gli edifici DBT/CTRN li scarica fetch-ctrn.mjs):
 //   - Grafo stradale regionale con i nomi ufficiali delle vie          -> data/raw/veneto/strade.json
+//   - Catalogo delle Ville Venete (IRVV) con perimetri e secolo        -> data/raw/veneto/c0802011_villevenete.json
 //   - DTM regionale a 5 m (LiDAR dove disponibile) in tile PNG         -> data/raw/veneto/dtm/
 // Il DTM è pubblicato solo come WMS: per ottenere le quote grezze lo si richiede più volte con uno
 // stile SLD a rampa di grigi su finestre di 64 m (0,25 m di risoluzione verticale) e poi lo si
@@ -48,6 +49,8 @@ async function wfs(layer, file) {
   fs.writeFileSync(f, JSON.stringify({ type: 'FeatureCollection', features: all }));
 }
 await wfs('rv:c01070240012_elementostradale', 'strade.json');
+// catalogo delle Ville Venete (IRVV): perimetro, nome, secolo, indirizzo
+await wfs('rv:c0802011_villevenete', 'c0802011_villevenete.json');
 
 // ---------------------------------------------------------------- DTM 5 m (WMS)
 const DTM = { s: 45.315, w: 11.57, n: 45.435, e: 11.74, px: 1024, windows: 10, win: 64 };

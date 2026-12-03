@@ -1,3 +1,4 @@
+import { TREE_COL } from './trees.js';
 // Collisioni unificate: edifici (volumi, tetti con sporto, tettoie), terreno, muri/recinzioni (segmenti),
 // pali/tronchi/pilastri (cilindri), appoggi (dischi), fili elettrici (catenarie), chiome degli alberi,
 // più persone e auto (dinamici). Usate da piccione, camera, bisogni e NPC.
@@ -73,12 +74,13 @@ export class Collision {
       const arr = this.w.treesForChunk(cx + dx, cz + dz);
       for (let i = 0; i < arr.length; i += 7) {
         const tx = arr[i], ty = arr[i + 1], tz = arr[i + 2], type = arr[i + 3], s = arr[i + 4], sy = s * (0.9 + arr[i + 6] * 0.3);
-        if (type === 0) {
-          this.addCyl(tx, tz, 0.22 * s, ty - 1, ty + 3.2 * sy, false, 'trunk');
-          this.addCrown(tx, tz, ty + 4.6 * sy, 2.6 * s, ty + 4.6 * sy + 2.9 * sy, 'tree');
+        const c = TREE_COL[type] || TREE_COL[0];
+        if (c.narrow) {
+          this.addCyl(tx, tz, c.tr * s, ty - 1, ty + c.th * sy, false, 'trunk');
+          this.addDisc(tx, tz, 0.45 * s, ty + c.top * sy, 'cypress');
         } else {
-          this.addCyl(tx, tz, 0.5 * s, ty - 1, ty + 8 * sy, false, 'trunk');
-          this.addDisc(tx, tz, 0.45 * s, ty + 9.6 * sy, 'cypress');
+          this.addCyl(tx, tz, c.tr * s, ty - 1, ty + c.th * sy, false, 'trunk');
+          this.addCrown(tx, tz, ty + c.cy * sy, c.R * s, ty + c.top * sy, 'tree');
         }
       }
     }

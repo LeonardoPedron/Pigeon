@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { prepareBuilding, meshBuildingDetailed, meshBuildingSimple, roofY, roofYRaw, insideFootprint, insideRoof, nearestEdge, GeoBuf, chimneySpots, canopyPillars, terraceSpots, ruinWallTops } from './buildings.js';
 import { Collision } from './collision.js';
-import { buildLandCanvas, facadeAtlas, roofTexture, textTexture, signTexture, roadColor, ROAD_WIDTH, ROAD_COLOR, CLASS_ID } from './textures.js';
+import { buildLandCanvas, facadeAtlas, roofTexture, textTexture, signTexture, bladeTexture, roadColor, ROAD_WIDTH, ROAD_COLOR, CLASS_ID } from './textures.js';
 import { hash2, mulberry32, polyCentroid } from './data.js';
+import { buildTreeGeometries, buildTreeLowGeometries, treeTint } from './trees.js';
 
 const CHUNK = 250;
 const TCHUNK = 500;
@@ -151,11 +152,13 @@ export class World {
 
   buildDetailChunk(grp) {
     const u = grp.userData;
-    const bufs = { walls: new GeoBuf(), roofs: new GeoBuf(), flat: new GeoBuf(), detail: new GeoBuf(), glass: new GeoBuf() };
+    const flat = new GeoBuf();
+    // flat e detail usano lo stesso materiale: un solo buffer, una draw call in meno per chunk
+    const bufs = { walls: new GeoBuf(), roofs: new GeoBuf(), flat, detail: flat, glass: new GeoBuf() };
     const signs = [];
     for (const rec of u.list) meshBuildingDetailed(rec, bufs, signs);
     const near = new THREE.Group();
-    for (const [buf, mat, shadow] of [[bufs.walls, this.wallMat, true], [bufs.roofs, this.roofMat, true], [bufs.flat, this.flatMat, true], [bufs.detail, this.detailMat, true], [bufs.glass, this.glassMat, false]]) {
+    for (const [buf, mat, shadow] of [[bufs.walls, this.wallMat, true], [bufs.roofs, this.roofMat, true], [bufs.flat, this.flatMat, true], [bufs.glass, this.glassMat, false]]) {
       if (!buf.count) continue;
       const m = new THREE.Mesh(makeGeometry(buf), mat);
       m.castShadow = shadow;
@@ -164,7 +167,7 @@ export class World {
       near.add(m);
     }
     for (const sg of signs) {
-      const { tex, aspect } = signTexture(sg.text, sg.kind);
+      const { tex, aspect } = signTexture(sg.text, sg.kind, sg.shop);
       const h = Math.min(0.8, sg.w / aspect);
       const w = h * aspect;
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0 }));
@@ -173,6 +176,16 @@ export class World {
       m.userData.sign = true;
       near.add(m);
       this.signMeshes.push(m);
+      if (sg.blade) {
+        // insegna a bandiera luminosa (croce della farmacia, T dei tabacchi…), visibile lungo la strada
+        const bt = bladeTexture(sg.kind, sg.shop);
+        const bm = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.75), new THREE.MeshLambertMaterial({ map: bt, emissive: 0xffffff, emissiveMap: bt, emissiveIntensity: 0, side: THREE.DoubleSide }));
+        bm.position.set(sg.blade.x, sg.blade.y, sg.blade.z);
+        bm.rotation.y = Math.atan2(sg.nx, sg.nz) + Math.PI / 2;
+        bm.userData.sign = true;
+        near.add(bm);
+        this.signMeshes.push(bm);
+      }
     }
     u.near = near;
     grp.add(near);
@@ -309,47 +322,62 @@ export class World {
 
   // ------------------------------------------------------------- vegetazione
   buildTreeAssets() {
-    const mk = (parts) => {
-      const geos = [];
-      for (const [geo, col] of parts) {
-        const g = geo.toNonIndexed();
-        const n = g.attributes.position.count;
-        const cols = new Float32Array(n * 3);
-        const c = new THREE.Color(col);
-        for (let i = 0; i < n; i++) { cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b; }
-        g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-        g.deleteAttribute('uv');
-        geos.push(g);
-      }
-      return mergeGeos(geos);
-    };
-    const trunk = new THREE.CylinderGeometry(0.18, 0.25, 3, 5).translate(0, 1.5, 0);
-    const crown = new THREE.IcosahedronGeometry(2.6, 0).scale(1, 1.15, 1).translate(0, 4.6, 0);
-    const cyprTrunk = new THREE.CylinderGeometry(0.15, 0.2, 1.5, 5).translate(0, 0.75, 0);
-    const cypr = new THREE.ConeGeometry(1.1, 9, 6).translate(0, 5.5, 0);
-    this.treeGeos = [mk([[trunk, '#5a4030'], [crown, '#ffffff']]), mk([[cyprTrunk, '#5a4030'], [cypr, '#ffffff']])];
-    for (const g of this.treeGeos) g.computeVertexNormals();
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.treeGeos = buildTreeGeometries(mergeGeos);
+    this.treeLowGeos = buildTreeLowGeometries(mergeGeos);
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const MAX = this.quality === 'low' ? 6000 : this.quality === 'medium' ? 16000 : 30000;
-    this.treeMeshes = this.treeGeos.map((g) => {
-      const m = new THREE.InstancedMesh(g, mat, MAX);
-      m.count = 0;
+    // limite per specie: le specie più comuni hanno più istanze
+    const share = [0.5, 0.12, 0.1, 0.06, 0.14, 0.1, 0.08, 0.08, 0.02, 0.05];
+    this.treeMax = share.map((f) => Math.ceil(MAX * f));
+    // alberi dettagliati solo vicino al piccione, sagome semplici oltre
+    this.treeNearR = this.quality === 'low' ? 90 : this.quality === 'medium' ? 140 : 190;
+    this.treeNearMax = this.quality === 'low' ? 700 : this.quality === 'medium' ? 1500 : 2600;
+    // tutte le specie in un solo BatchedMesh (una draw call per i vicini, una per i lontani)
+    const mkBatch = (geos, n) => {
+      let nv = 0;
+      for (const g of geos) nv += g.attributes.position.count;
+      const m = new THREE.BatchedMesh(n, nv, 0, mat);
+      m.geoIds = geos.map((g) => m.addGeometry(g));
+      m.ids = [];
+      for (let i = 0; i < n; i++) { const id = m.addInstance(m.geoIds[0]); m.setVisibleAt(id, false); m.ids.push(id); }
+      m.used = 0;
       m.castShadow = this.quality === 'high';
       m.receiveShadow = false;
       m.frustumCulled = false;
-      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
+      m.perObjectFrustumCulled = true;
+      m.sortObjects = false;
       this.group.add(m);
       return m;
-    });
-    this.treeMax = MAX;
+    };
+    this.treeNearBatch = mkBatch(this.treeGeos, this.treeNearMax * 3);
+    this.treeFarBatch = mkBatch(this.treeLowGeos, MAX);
+    this.treeMeshes = [this.treeNearBatch, this.treeFarBatch];
     this.treeRadius = this.quality === 'low' ? 450 : this.quality === 'medium' ? 750 : 1000;
-    // alberi OSM indicizzati per chunk
+    // alberi OSM (con specie reale o stimata dal contesto) indicizzati per chunk
     this.osmTrees = new Map();
-    const tr = this.data.trees;
-    for (let i = 0; i < tr.length; i += 2) {
+    const tr = this.data.trees, st = this.data.treeStride || 2;
+    for (let i = 0; i < tr.length; i += st) {
       const k = Math.floor(tr[i] / CHUNK) + ',' + Math.floor(tr[i + 1] / CHUNK);
       if (!this.osmTrees.has(k)) this.osmTrees.set(k, []);
-      this.osmTrees.get(k).push(tr[i], tr[i + 1]);
+      this.osmTrees.get(k).push(tr[i], tr[i + 1], st > 2 ? tr[i + 2] : 0);
+    }
+  }
+
+  // specie per la vegetazione generata nelle aree (boschi dei Colli, frutteti, giardini, filari dei campi)
+  pickSpecies(c, rnd, y) {
+    const r = rnd();
+    switch (c) {
+      case CLASS_ID.forest: return y > 300 ? (r < 0.88 ? 0 : 4) : r < 0.94 ? 0 : 4; // castagno, roverella, robinia
+      case CLASS_ID.forestN: return r < 0.85 ? 4 : 3;
+      case CLASS_ID.forestM: return r < 0.5 ? 4 : 0;
+      case CLASS_ID.scrub: return r < 0.9 ? 0 : 1;
+      case CLASS_ID.orchard: return 7;
+      case CLASS_ID.olive: return 5;
+      case CLASS_ID.cemetery: return 1;
+      case CLASS_ID.residential: return r < 0.34 ? 0 : r < 0.5 ? 4 : r < 0.64 ? 1 : r < 0.76 ? 7 : r < 0.86 ? 5 : r < 0.9 ? 8 : 6;
+      case CLASS_ID.grass: return r < 0.55 ? 0 : r < 0.7 ? 6 : r < 0.85 ? 4 : 1;
+      case CLASS_ID.vineyard: return r < 0.5 ? 1 : 0;
+      default: return r < 0.6 ? 0 : r < 0.85 ? 2 : 9; // alberi isolati e filari nei campi: querce, pioppi, salici
     }
   }
 
@@ -361,41 +389,44 @@ export class World {
     const step = this.quality === 'low' ? 9 : 7;
     const T = this.terrain;
     const add = (x, z, type, s, shade) => {
-      out.push(x, T.heightAt(x, z) - 0.2, z, type, s, rnd() * Math.PI * 2, shade);
+      out.push(x, T.heightAt(x, z) - 0.15, z, type, s, rnd() * Math.PI * 2, shade);
     };
     for (let x = cx * CHUNK; x < (cx + 1) * CHUNK; x += step) {
       for (let z = cz * CHUNK; z < (cz + 1) * CHUNK; z += step) {
         const px = x + rnd() * step, pz = z + rnd() * step;
         const c = this.land.classAt(px, pz);
         let p = 0;
-        if (c === CLASS_ID.forest) p = 0.75;
+        if (c === CLASS_ID.forest || c === CLASS_ID.forestN || c === CLASS_ID.forestM) p = 0.75;
         else if (c === CLASS_ID.scrub) p = 0.3;
-        else if (c === CLASS_ID.orchard) p = 0.5;
+        else if (c === CLASS_ID.orchard || c === CLASS_ID.olive) p = 0.5;
         else if (c === CLASS_ID.grass || c === CLASS_ID.cemetery) p = 0.06;
         else if (c === CLASS_ID.residential) p = 0.08;
         else if (c === CLASS_ID.farmland || c === CLASS_ID.base) p = 0.006;
         else if (c === CLASS_ID.vineyard) p = 0.004;
         if (p && rnd() < p) {
-          const cypress = c === CLASS_ID.cemetery || (c === CLASS_ID.residential && rnd() < 0.3) || rnd() < 0.05;
-          const s = c === CLASS_ID.orchard ? 0.45 + rnd() * 0.2 : 0.7 + rnd() * 0.6;
-          add(px, pz, cypress ? 1 : 0, s, rnd());
+          const type = this.pickSpecies(c, rnd, T.heightAt(px, pz));
+          const s = c === CLASS_ID.scrub ? 0.45 + rnd() * 0.25 : type === 7 || type === 5 ? 0.8 + rnd() * 0.35 : 0.72 + rnd() * 0.5;
+          add(px, pz, type, s, rnd());
         }
       }
     }
     const osm = this.osmTrees.get(k);
-    if (osm) for (let i = 0; i < osm.length; i += 2) add(osm[i], osm[i + 1], 0, 0.8 + rnd() * 0.4, rnd());
+    if (osm) for (let i = 0; i < osm.length; i += 3) add(osm[i], osm[i + 1], osm[i + 2], 0.85 + rnd() * 0.3, rnd());
     this.treeChunks.set(k, out);
     return out;
   }
 
   updateTrees(px, pz) {
     const cx = Math.floor(px / CHUNK), cz = Math.floor(pz / CHUNK);
-    const key = cx + ',' + cz;
-    if (key === this.treeKey) return;
-    this.treeKey = key;
+    // ricalcola quando il piccione si sposta di 40 m (LOD vicino) o cambia chunk
+    if (this.treeAt && Math.hypot(px - this.treeAt[0], pz - this.treeAt[1]) < 40) return;
+    this.treeAt = [px, pz];
     const R = Math.ceil(this.treeRadius / CHUNK);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    const counts = [0, 0];
+    const counts = this.treeMax.map(() => 0);
+    const NB = this.treeNearBatch, FB = this.treeFarBatch;
+    let nn = 0, nf = 0;
+    const nr2 = this.treeNearR * this.treeNearR;
     const col = new THREE.Color();
     const list = [];
     for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
@@ -407,26 +438,28 @@ export class World {
       const arr = this.treesForChunk(x, z);
       for (let i = 0; i < arr.length; i += 7) {
         const type = arr[i + 3];
-        const m = this.treeMeshes[type];
-        if (counts[type] >= this.treeMax) continue;
+        const ddx = arr[i] - px, ddz = arr[i + 2] - pz;
+        const near = ddx * ddx + ddz * ddz < nr2 && nn < NB.ids.length;
+        if (!near && (counts[type] >= this.treeMax[type] || nf >= FB.ids.length)) continue;
         p.set(arr[i], arr[i + 1], arr[i + 2]);
         q.setFromAxisAngle(up, arr[i + 5]);
         const sc = arr[i + 4];
         s.set(sc, sc * (0.9 + arr[i + 6] * 0.3), sc);
         m4.compose(p, q, s);
-        m.setMatrixAt(counts[type], m4);
-        const sh = arr[i + 6];
-        if (type === 0) col.setRGB(0.18 + sh * 0.12, 0.33 + sh * 0.14, 0.12 + sh * 0.05);
-        else col.setRGB(0.12, 0.25 + sh * 0.06, 0.12);
-        m.setColorAt(counts[type], col);
-        counts[type]++;
+        const B = near ? NB : FB;
+        const id = B.ids[near ? nn++ : nf++];
+        if (!near) counts[type]++;
+        B.setGeometryIdAt(id, B.geoIds[type]);
+        B.setMatrixAt(id, m4);
+        B.setColorAt(id, treeTint(type, arr[i + 6], col));
+        B.setVisibleAt(id, true);
       }
     }
-    this.treeMeshes.forEach((m, i) => {
-      m.count = counts[i];
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    });
+    for (const [B, n] of [[NB, nn], [FB, nf]]) {
+      for (let i = n; i < B.used; i++) B.setVisibleAt(B.ids[i], false);
+      B.used = n;
+      B.visible = n > 0;
+    }
   }
 
   // ------------------------------------------------------------- lampioni

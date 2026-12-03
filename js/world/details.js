@@ -5,9 +5,9 @@ import * as THREE from 'three';
 import earcut from '../vendor/earcut.js';
 import { GeoBuf } from './buildings.js';
 import { hash2 } from './data.js';
-import { ROAD_WIDTH, longestEdgeAngle } from './textures.js';
+import { ROAD_WIDTH, longestEdgeAngle, pavingTexture, parkingTexture } from './textures.js';
 
-const CH = 250;
+const CH = 400;
 const lin = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
 const COL = {
   fenceMetal: lin('#3f4a3f'), fenceWood: lin('#7a5a3a'), wall: lin('#d8cdb8'), wallStone: lin('#b9b0a0'), cap: lin('#9a9488'),
@@ -15,7 +15,7 @@ const COL = {
   stripe: lin('#f2f2ee'), stop: lin('#c0262d'), white: lin('#f0f0ee'), signBlue: lin('#1f4fa0'), yellow: lin('#e6b400'),
   shrine: lin('#e2d6bf'), shrineRoof: lin('#a8503a'), niche: lin('#2a2420'), wood: lin('#7a5532'), stone: lin('#bdb3a2'),
   water: lin('#3d8fc4'), poolEdge: lin('#e9e6dc'), bin: lin('#2f5a33'), red: lin('#b8252a'), vine: lin('#4f7a2e'), post: lin('#6b5a44'),
-  dash: lin('#ececdf'),
+  dash: lin('#ececdf'), walk: lin('#b3ada2'), kerb: lin('#d6d2c9'), walkOld: lin('#a49a8c'),
 };
 
 export class Details {
@@ -48,6 +48,8 @@ export class Details {
     for (const f of d.furniture || []) this.furniture(f);
     for (const p of d.pools || []) this.pool(p);
     this.markings();
+    this.sidewalks();
+    this.pavedAreas();
     for (const [, c] of this.chunks) {
       if (!c.b.count) continue;
       const g = new THREE.BufferGeometry();
@@ -317,6 +319,124 @@ export class Details {
       const B = this.buf(cx, cz);
       const L = Math.hypot(p[j] - p[i], p[j + 1] - p[i + 1]);
       B.box((p[i] + p[j]) / 2, y - 0.2, (p[i + 1] + p[j + 1]) / 2, 0.35, 0.3, L + 0.35, Math.atan2(p[j] - p[i], p[j + 1] - p[i + 1]), COL.poolEdge);
+    }
+  }
+
+  // ------------------------------------------------------------------ marciapiedi con cordolo
+  // Dai tag OSM sidewalk=both/left/right; se mancano, dove la via ha case su quel lato (centri abitati).
+  sidewalks() {
+    const d = this.data, N = d.roadNodes, T = this.T, W = this.w;
+    const deg = new Uint8Array(N.length / 2);
+    for (const r of d.roads) for (const i of r.i) deg[i] = Math.min(255, deg[i] + 1);
+    for (const r of d.roads) { deg[r.i[0]] = Math.max(deg[r.i[0]], 2); deg[r.i[r.i.length - 1]] = Math.max(deg[r.i[r.i.length - 1]], 2); }
+    const CAR = ['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street'];
+    const SW = 1.6, TOP = 0.3;
+    let n = 0;
+    for (const r of d.roads) {
+      if (r.tu || r.b || !CAR.includes(r.t) || r.sd === 'n') continue;
+      const w = r.w || ROAD_WIDTH[r.t] || 4;
+      const hist = r.n && /^(Piazza|Via Roma|Contr)/.test(r.n);
+      for (const side of [1, -1]) {
+        const tagged = r.sd === 'b' || (r.sd === 'l' && side === 1) || (r.sd === 'r' && side === -1);
+        if (r.sd && !tagged) continue;
+        for (let k = 0; k + 1 < r.i.length; k++) {
+          const a = r.i[k], b = r.i[k + 1];
+          const ax = N[a * 2], az = N[a * 2 + 1], bx = N[b * 2], bz = N[b * 2 + 1];
+          const L = Math.hypot(bx - ax, bz - az);
+          if (L < 3) continue;
+          const ux = (bx - ax) / L, uz = (bz - az) / L, px = -uz * side, pz = ux * side;
+          // tratto utile: lontano dagli incroci
+          const s0 = deg[a] > 1 ? Math.min(L / 2, w / 2 + 2.5) : 0, s1 = deg[b] > 1 ? L - Math.min(L / 2, w / 2 + 2.5) : L;
+          if (s1 - s0 < 2) continue;
+          if (!tagged) {
+            // case affacciate su questo lato?
+            const mx = ax + ux * L * 0.5 + px * (w / 2 + 7), mz = az + uz * L * 0.5 + pz * (w / 2 + 7);
+            const near = W.buildingsNear(mx, mz, 9).filter((rec) => ['house', 'villa', 'apartments', 'commercial', 'public', 'school', 'church'].includes(rec.k));
+            if (near.length < 1 || W.buildingsNear(mx, mz, 60).length < 6) continue;
+          }
+          const steps = Math.max(1, Math.ceil((s1 - s0) / 4));
+          const B = this.buf(ax + ux * L * 0.5, az + uz * L * 0.5);
+          const o0 = w / 2, o1 = w / 2 + SW;
+          let prev = null;
+          for (let q = 0; q <= steps; q++) {
+            const t = s0 + ((s1 - s0) * q) / steps;
+            const cx = ax + ux * t, cz = az + uz * t;
+            const ix = cx + px * o0, iz = cz + pz * o0, ox = cx + px * o1, oz = cz + pz * o1;
+            const blocked = W.buildingAt(ox, oz) || W.buildingAt(cx + px * (o0 + 0.6), cz + pz * (o0 + 0.6));
+            const yi = T.heightAt(ix, iz), yo = T.heightAt(ox, oz);
+            const top = Math.max(yi, yo) + TOP;
+            const cur = blocked ? null : { ix, iz, ox, oz, yi, top };
+            if (prev && cur) {
+              const z0 = [0, 0, 0, 0, 0, 0, 0, 0];
+              // piano di calpestio
+              B.quad([prev.ix, prev.top, prev.iz], [cur.ix, cur.top, cur.iz], [cur.ox, cur.top, cur.oz], [prev.ox, prev.top, prev.oz], [0, 1, 0], z0, hist ? COL.walkOld : COL.walk);
+              // cordolo in pietra (faccia verso la strada e bordo superiore)
+              const kx = px * 0.18, kz = pz * 0.18;
+              B.quad([prev.ix, prev.yi + 0.05, prev.iz], [cur.ix, cur.yi + 0.05, cur.iz], [cur.ix, cur.top + 0.01, cur.iz], [prev.ix, prev.top + 0.01, prev.iz], [-px, 0, -pz], z0, COL.kerb);
+              B.quad([prev.ix, prev.top + 0.012, prev.iz], [cur.ix, cur.top + 0.012, cur.iz], [cur.ix + kx, cur.top + 0.012, cur.iz + kz], [prev.ix + kx, prev.top + 0.012, prev.iz + kz], [0, 1, 0], z0, COL.kerb);
+              // fianco esterno fino a terra
+              B.quad([prev.ox, prev.top, prev.oz], [cur.ox, cur.top, cur.oz], [cur.ox, cur.top - 0.5, cur.oz], [prev.ox, prev.top - 0.5, prev.oz], [px, 0, pz], z0, COL.kerb);
+              n++;
+            }
+            prev = cur;
+          }
+        }
+      }
+    }
+    this.sidewalkCount = n;
+  }
+
+  // ------------------------------------------------------------------ piazze (trachite euganea) e parcheggi (stalli)
+  pavedAreas() {
+    const d = this.data, T = this.T;
+    const aniso = 8;
+    this.paveMat = new THREE.MeshLambertMaterial({ map: pavingTexture(aniso), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+    this.parkMat = new THREE.MeshLambertMaterial({ map: parkingTexture(aniso), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+    this.paved = [];
+    const plazaParts = [], parkParts = [];
+    for (const a of d.areas) {
+      if (a.c !== 'paved') continue;
+      const plaza = !!a.pz || (!a.pk && ['paving_stones', 'sett', 'cobblestone', 'stone'].includes(a.s));
+      const park = !plaza && a.pk && (!a.s || ['asphalt', 'paved'].includes(a.s));
+      if (!plaza && !park) continue;
+      const data = a.p.slice(), holes = [];
+      for (const h of a.h || []) { holes.push(data.length / 2); data.push(...h); }
+      const tris = earcut(data, holes, 2);
+      const ang = longestEdgeAngle(a.p), ca = Math.cos(ang), sa = Math.sin(ang);
+      const scale = plaza ? 1 / 4 : 1 / 5;
+      const pos = [], uv = [];
+      const emit = (x, z) => { pos.push(x, T.heightAt(x, z) + 0.2, z); uv.push((x * ca + z * sa) * scale, (-x * sa + z * ca) * scale); };
+      // suddivide i triangoli grandi perché la pavimentazione segua il terreno
+      const split = (A, B, C, depth) => {
+        const ab = Math.hypot(A[0] - B[0], A[1] - B[1]), bc = Math.hypot(B[0] - C[0], B[1] - C[1]), ca2 = Math.hypot(C[0] - A[0], C[1] - A[1]);
+        const m = Math.max(ab, bc, ca2);
+        if (m < 6 || depth > 6) {
+          // verso dei triangoli con la normale in alto
+          const ny = (B[1] - A[1]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[1] - A[1]);
+          if (ny > 0) { emit(...A); emit(...B); emit(...C); } else { emit(...A); emit(...C); emit(...B); }
+          return;
+        }
+        if (m === ab) { const M = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]; split(A, M, C, depth + 1); split(M, B, C, depth + 1); }
+        else if (m === bc) { const M = [(B[0] + C[0]) / 2, (B[1] + C[1]) / 2]; split(A, B, M, depth + 1); split(A, M, C, depth + 1); }
+        else { const M = [(C[0] + A[0]) / 2, (C[1] + A[1]) / 2]; split(A, B, M, depth + 1); split(M, B, C, depth + 1); }
+      };
+      for (let t = 0; t < tris.length; t += 3) split([data[tris[t] * 2], data[tris[t] * 2 + 1]], [data[tris[t + 1] * 2], data[tris[t + 1] * 2 + 1]], [data[tris[t + 2] * 2], data[tris[t + 2] * 2 + 1]], 0);
+      if (!pos.length) continue;
+      (plaza ? plazaParts : parkParts).push([pos, uv]);
+    }
+    for (const [parts, mat] of [[plazaParts, this.paveMat], [parkParts, this.parkMat]]) {
+      if (!parts.length) continue;
+      const pos = [].concat(...parts.map((q) => q[0])), uv = [].concat(...parts.map((q) => q[1]));
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, mat);
+      m.receiveShadow = true;
+      m.matrixAutoUpdate = false;
+      this.group.add(m);
+      this.paved.push(m);
     }
   }
 
