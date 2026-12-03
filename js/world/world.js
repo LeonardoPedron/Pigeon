@@ -1,5 +1,7 @@
 // Mondo 3D: terreno a chunk con LOD, edifici, strade, acqua, alberi, lampioni, targhe dei civici, collisioni.
 import * as THREE from 'three';
+import { loadRoofAtlas, patchOrtho } from './rooftex.js';
+import { ROOF_ATLAS } from './buildings.js';
 import { prepareBuilding, meshBuildingDetailed, meshBuildingSimple, roofY, roofYRaw, insideFootprint, insideRoof, nearestEdge, GeoBuf, chimneySpots, canopyPillars, terraceSpots, ruinWallTops } from './buildings.js';
 import { Collision } from './collision.js';
 import { buildLandCanvas, facadeAtlas, roofTexture, textTexture, signTexture, bladeTexture, roadColor, ROAD_WIDTH, ROAD_COLOR, CLASS_ID } from './textures.js';
@@ -21,6 +23,10 @@ function makeGeometry(buf) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(buf.nor, 3));
   if (buf.uv.length) g.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
   g.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
+  if (buf.or && buf.or.length) {
+    while (buf.or.length < buf.pos.length) buf.or.push(0, 0, 0);
+    g.setAttribute('ortho', new THREE.Float32BufferAttribute(buf.or, 3));
+  }
   g.computeBoundingSphere();
   return g;
 }
@@ -60,6 +66,16 @@ export class World {
     this.landTex.minFilter = THREE.LinearMipmapLinearFilter;
 
     this.terrainMat = new THREE.MeshLambertMaterial({ map: this.landTex });
+    // tetti reali dall'ortofoto (se l'atlante c'è)
+    progress(0.05, 'Scarico le foto aeree dei tetti (ortofoto AGEA 2024)…');
+    if (d.roofAtlas) ROOF_ATLAS.size = d.roofAtlas.size;
+    try {
+      this.roofAtlas = await loadRoofAtlas(d.roofAtlas, Math.min(maxTex, this.quality === 'low' ? 1024 : 2048), (p) => progress(0.05 + p * 0.09, 'Scarico le foto aeree dei tetti… ' + Math.round(p * 100) + '%'));
+    } catch (e) {
+      console.warn('atlante dei tetti non disponibile', e);
+      this.roofAtlas = null;
+    }
+    if (this.roofAtlas) this.roofAtlas.anisotropy = aniso;
     const fac = facadeAtlas(aniso);
     this.wallMat = new THREE.MeshLambertMaterial({ map: fac.map, vertexColors: true, emissive: 0xffd48a, emissiveMap: fac.emap, emissiveIntensity: 0 });
     this.roofMat = new THREE.MeshLambertMaterial({ map: roofTexture(aniso), vertexColors: true, side: THREE.DoubleSide });
@@ -67,6 +83,7 @@ export class World {
     this.detailMat = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.glassMat = new THREE.MeshLambertMaterial({ map: fac.map, vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
     this.simpleMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    for (const m of [this.roofMat, this.flatMat, this.simpleMat]) patchOrtho(m, this.roofAtlas);
     this.roadMat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
     this.waterMat = new THREE.MeshLambertMaterial({ color: 0x4f86ad, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
 
@@ -613,6 +630,9 @@ export class World {
       const ni = this.nearestNode(cx, cz, 120);
       let tx = cx + 1, tz = cz;
       if (ni >= 0) { tx = N[ni * 2]; tz = N[ni * 2 + 1]; }
+      // ingresso reale: entrance OSM, altrimenti il punto d'accesso del civico ANNCSU
+      const acc = rec.d.en || rec.d.ap;
+      if (acc && Math.hypot(acc[0] - cx, acc[1] - cz) > 0.5) { tx = acc[0]; tz = acc[1]; }
       const e = nearestEdge(rec, tx, tz);
       rec.door = { x: e.x + e.nx * 0.08, z: e.z + e.nz * 0.08, y: rec.ground, nx: e.nx, nz: e.nz, node: ni };
     }

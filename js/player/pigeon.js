@@ -114,7 +114,8 @@ export class Pigeon {
     const g = this.col.groundAt(x, z, y ?? 1e6, 0.45);
     this.pos.set(x, y ?? g.y, z);
     this.vel.set(0, 0, 0);
-    if (this.pos.y <= g.y + 0.01) { this.pos.y = g.y; this.mode = 'ground'; this.setSupport(g); }
+    // a pochi centimetri da un appoggio (anche il tetto di un'auto in corsa) è già posato
+    if (this.pos.y <= g.y + 0.1) { this.pos.y = g.y; this.mode = 'ground'; this.setSupport(g); }
     else { this.mode = 'air'; this.support = null; this.onBuilding = null; }
     this.col.ensureTrees(x, z);
   }

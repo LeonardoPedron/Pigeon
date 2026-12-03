@@ -9,7 +9,10 @@
     "fetch-osm": "NODE_USE_ENV_PROXY=1 node scripts/fetch-osm.mjs && NODE_USE_ENV_PROXY=1 node scripts/fetch-dem.mjs",
     "fetch-veneto": "NODE_USE_ENV_PROXY=1 node scripts/fetch-ctrn.mjs && NODE_USE_ENV_PROXY=1 node scripts/fetch-veneto.mjs",
     "fetch-overture": "python3 scripts/fetch-overture.py",
+    "fetch-ortho": "NODE_USE_ENV_PROXY=1 node scripts/fetch-ortho.mjs",
     "build-data": "node scripts/build-data.mjs",
+    "build-roofs": "python3 scripts/build-roofs.py",
+    "build": "node scripts/build-data.mjs && python3 scripts/build-roofs.py",
     "vendor": "node scripts/vendor.mjs",
     "serve": "python3 -m http.server 8080",
     "test": "node tests/e2e.mjs"

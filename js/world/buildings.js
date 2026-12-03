@@ -105,11 +105,14 @@ export function prepareBuilding(b, terrain, idx) {
   let s = S[k] ?? 0.42, maxRh = k === 'tower' ? 12 : 5.5;
   if (roof === 'p') { s = k === 'tower' ? 1.6 : 0.6; }
   if ((roof === 'g' || roof === 'h' || roof === 'p') && s * hw > maxRh) s = maxRh / hw;
+  // 'G': capanna con il colmo perpendicolare al lato lungo (riconosciuta dall'ortofoto)
+  if (roof === 'G' && hl < 0.8) roof = 'g';
+  if (roof === 'G' && s * hl > maxRh) s = maxRh / hl;
   if (roof !== 'f' && roof !== 'n' && roof !== 'd' && hw < 0.8) roof = 'f';
   if (roof === 'f' || roof === 'n') s = 0;
   const cv = cx * vx + cz * vz, cu = cx * ux + cz * uz;
   const planes = [[-vx, -vz, hw + cv], [vx, vz, hw - cv], [-ux, -uz, hl + cu], [ux, uz, hl - cu]];
-  const used = roof === 'g' ? [0, 1] : roof === 'h' || roof === 'p' ? [0, 1, 2, 3] : [];
+  const used = roof === 'g' ? [0, 1] : roof === 'G' ? [2, 3] : roof === 'h' || roof === 'p' ? [0, 1, 2, 3] : [];
   const r = hash2(idx, 17), r2 = hash2(idx, 29);
   let wall;
   if (b.c && lin(b.c)) wall = lin(b.c);
@@ -135,7 +138,8 @@ export function prepareBuilding(b, terrain, idx) {
     cx, cz, ux, uz, vx, vz, hl, hw, wall, roofCol, solid, ov, shut, lv: b.lv || 2,
     hist: !!b.hi, vv: b.vv || null, mat: b.mt === 'b' ? 'brick' : b.mt === 's' ? 'stone' : null,
     rectish: Math.abs(signedArea(outer)) / Math.max(1, 4 * hl * hw) > 0.86 && holes.length === 0,
-    top: eave + (pitched ? s * hw : roof === 'd' ? hw * 0.6 : 0),
+    top: eave + (pitched ? s * (roof === 'G' ? hl : hw) : roof === 'd' ? hw * 0.6 : 0),
+    or: b.or || null,
   };
   rec.ovRing = ov > 0 ? offsetRing(outer, ov) : null;
   if (ov > 0) { minx -= ov; maxx += ov; minz -= ov; maxz += ov; }
@@ -206,7 +210,16 @@ function clipHalf(poly, a, b, c) {
 }
 
 export class GeoBuf {
-  constructor() { this.pos = []; this.nor = []; this.uv = []; this.col = []; }
+  // or: coordinate nell'atlante dei tetti reali (u, v, strato+1; 0 = nessuna foto), riempito solo se serve
+  constructor() { this.pos = []; this.nor = []; this.uv = []; this.col = []; this.or = []; this.ortho = null; }
+  orPush() {
+    const o = this.ortho;
+    while (this.or.length < this.pos.length - 9) this.or.push(0, 0, 0);
+    const A = o(this.pos[this.pos.length - 9], this.pos[this.pos.length - 7]);
+    const B = o(this.pos[this.pos.length - 6], this.pos[this.pos.length - 4]);
+    const Cc = o(this.pos[this.pos.length - 3], this.pos[this.pos.length - 1]);
+    this.or.push(A[0], A[1], A[2], B[0], B[1], B[2], Cc[0], Cc[1], Cc[2]);
+  }
   tri(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, uvs, c) {
     const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
     let gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx;
@@ -223,6 +236,7 @@ export class GeoBuf {
     }
     this.nor.push(gx, gy, gz, gx, gy, gz, gx, gy, gz);
     this.col.push(c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]);
+    if (this.ortho) this.orPush();
   }
   // quadrilatero verticale/qualsiasi: a,b,c,d in senso antiorario visto dalla normale
   quad(a, b, c, d, n, uv, col) {
@@ -659,10 +673,12 @@ function meshRidges(rec, D) {
   if (!rec.rectish || !rec.used.length || rec.roof === 'p') return;
   const { cx, cz, ux, uz, vx, vz, hl, hw } = rec;
   const col = [rec.roofCol[0] * 0.82, rec.roofCol[1] * 0.82, rec.roofCol[2] * 0.82];
-  const top = rec.eave + rec.s * hw + 0.08;
+  const top = rec.eave + rec.s * (rec.roof === 'G' ? hl : hw) + 0.08;
   const ov = rec.ov;
   if (rec.roof === 'g') {
     beam(D, [cx - ux * (hl + ov), top, cz - uz * (hl + ov)], [cx + ux * (hl + ov), top, cz + uz * (hl + ov)], 0.28, 0.2, col);
+  } else if (rec.roof === 'G') {
+    beam(D, [cx - vx * (hw + ov), top, cz - vz * (hw + ov)], [cx + vx * (hw + ov), top, cz + vz * (hw + ov)], 0.28, 0.2, col);
   } else if (rec.roof === 'h') {
     const r = Math.max(0, hl - hw);
     const A = [cx - ux * r, top, cz - uz * r], B = [cx + ux * r, top, cz + uz * r];
@@ -675,8 +691,19 @@ function meshRidges(rec, D) {
   }
 }
 
+// coordinate nell'atlante dell'ortofoto per un punto del tetto (b.or = [strato, px, py, x0, z0, m/px])
+export const ROOF_ATLAS = { size: 2048 };
+function orthoFn(rec) {
+  const [L, px, py, x0, z0, res] = rec.or;
+  const S = ROOF_ATLAS.size;
+  return (x, z) => [(px + (x - x0) / res) / S, (py + (z - z0) / res) / S, L + 1];
+}
 function meshRoof(rec, bufs, glass) {
   const B = rec.roof === 'f' ? bufs.flat : glass ? bufs.glass : bufs.roofs;
+  if (rec.or && !glass && B.or) B.ortho = orthoFn(rec);
+  try { meshRoofFaces(rec, bufs, glass, B); } finally { B.ortho = null; }
+}
+function meshRoofFaces(rec, bufs, glass, B) {
   const rc = rec.roofCol;
   const addPoly = (poly, holeRings, plane) => {
     if (poly.length < 6) return;

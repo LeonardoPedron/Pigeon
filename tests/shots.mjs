@@ -45,6 +45,7 @@ const VIEWS = [
   ['strada', { road: 'tertiary' }, 1, 2.2, 0],
   ['alberi', { tree: true }, 40, 12, 0.3],
   ['dall-alto', { poi: /Carbonara/ }, 260, 160, 1.0],
+  ['tetti', { xz: [-1250, 1930] }, 1, 70, 0],
 ];
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -69,7 +70,8 @@ for (const [name, sel, dist, hgt, ang] of VIEWS) {
     let target = null;
     const center = d.pois.find((p) => p.t === 'place:village' && /Carbonara/.test(p.n || ''));
     const near = (rec) => (center ? Math.hypot(rec.c[0] - center.x, rec.c[1] - center.z) : 0);
-    if (sel.plaza) { const p = d.plazas.filter((p) => p.a.length).sort((a, b) => b.a.length - a.a.length)[0]; if (p) target = [p.x, p.z]; }
+    if (sel.xz) target = [sel.xz[0], sel.xz[1], 0, 1, 'top'];
+    else if (sel.plaza) { const p = d.plazas.filter((p) => p.a.length).sort((a, b) => b.a.length - a.a.length)[0]; if (p) target = [p.x, p.z]; }
     else if (sel.poi) { const p = d.pois.find((p) => sel.poi.test(p.n || '') && p.t.startsWith('place:')); if (p) target = [p.x, p.z]; }
     else if (sel.sign || sel.signT) {
       const list = W.buildings.filter((r) => r.d.sign && (!sel.signT || r.d.signT === sel.signT) && (!sel.shop || r.d.shop === sel.shop)).sort((a, b) => near(a) - near(b));
@@ -96,13 +98,14 @@ for (const [name, sel, dist, hgt, ang] of VIEWS) {
     const [tx, tz] = target;
     const ty = W.terrain.heightAt(tx, tz);
     let cx, cz;
-    if (target[4] === 'road') { cx = tx; cz = tz; }
+    if (target[4] === 'road' || target[4] === 'top') { cx = tx; cz = tz + (target[4] === 'top' ? 0.5 : 0); }
     else if (target[4] === 'door') { cx = tx + target[2] * dist + target[3] * 3; cz = tz + target[3] * dist - target[2] * 3; }
     else if (target[2] !== undefined && name !== 'dall-alto') { const a = Math.atan2(target[2], target[3]) + (ang - 0.6) * 0.5; cx = tx + Math.sin(a) * dist; cz = tz + Math.cos(a) * dist; }
     else { cx = tx + Math.sin(ang) * dist; cz = tz + Math.cos(ang) * dist; }
     g.pigeon.place(cx, cz, W.terrain.heightAt(cx, cz) + hgt);
     g.camera.position.set(cx, W.terrain.heightAt(cx, cz) + hgt, cz);
-    if (target[4] === 'road') g.camera.lookAt(cx + target[2] * 40, ty + 1, cz + target[3] * 40);
+    if (target[4] === 'top') g.camera.lookAt(tx, ty, tz - 0.01);
+    else if (target[4] === 'road') g.camera.lookAt(cx + target[2] * 40, ty + 1, cz + target[3] * 40);
     else if (target[4] === 'door') g.camera.lookAt(tx, ty + 2.6, tz);
     else g.camera.lookAt(tx, ty + Math.min(6, hgt * 0.3), tz);
     g.pigeon.model.visible = false;

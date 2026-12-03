@@ -2,6 +2,11 @@
 
 Gioco 3D nel browser (HTML, CSS e JavaScript con three.js). Sei **P-77**, un piccione-robot spia degli Illuminati, nell'intero **comune di Rovolon (PD)**: Carbonara, Rovolon, Bastia e i Colli Euganei, ricostruiti **in scala 1:1** con dati reali.
 
+## Novità: tetti e ingressi reali
+- **Ogni tetto ha la sua foto aerea**: i tetti di tutti gli edifici sono rivestiti con l'ortofoto AGEA 2024 della Regione del Veneto (25–60 cm per pixel). Si vedono i coppi veri con il loro colore, i lucernari, i comignoli, i pannelli solari e le terrazze. Le impronte OSM sono riallineate alla foto edificio per edificio (in media sono spostate di circa 1 m). Da vicino la foto è arricchita dal disegno dei coppi.
+- **Forma del tetto letta dalla foto**: la luce diversa sulle falde (sole da sud) rivela se un tetto è a padiglione, a capanna con il colmo sul lato lungo o su quello corto, oppure piano. La forma ricavata sostituisce quella stimata a caso; restano invariati i tetti con `roof:shape` in OSM e quelli dove la foto non è chiara.
+- **Porte dove sono davvero**: l'ingresso principale è sul lato dell'edificio rivolto verso il punto d'accesso del civico ANNCSU (cancello o portone) o verso l'`entrance` di OSM, invece che verso la strada più vicina.
+
 ## Novità: edifici, negozi, alberi, piazze e strade più fedeli
 - **Ville Venete reali**: i 14 perimetri del catalogo IRVV (Istituto Regionale Ville Venete) della Regione del Veneto individuano la villa padronale, con nome, secolo e indirizzo. La villa viene disegnata con frontone triangolare e statue, lesene, cantonali in pietra d'Istria, serliana, portale ad arco con gradini e finestre d'attico. Le barchesse vicine hanno il porticato ad archi e il granaio.
 - **Facciate più curate**: finestre allineate in colonne da piano a piano (simmetriche sulle facciate principali), davanzali, scuri alla veneta, vasi di fiori, zoccolo in pietra, marcapiano, cornicione di gronda, grondaie e pluviali, colmi e displuvi, comignoli "a campana" sulle case storiche, balconi con ringhiera a bacchette. I materiali OSM (`building:material`, `roof:colour`, `roof:material`) e gli edifici storici (`historic`, `start_date` < 1920) cambiano intonaci e coppi.
@@ -38,6 +43,7 @@ WASD/frecce per muoversi · mouse per la visuale · Spazio per decollare/salire 
 | Grafo stradale regionale | Regione del Veneto, IDT (WFS `rv:c01070240012_elementostradale`) | IODL 2.0 | nomi ufficiali delle strade senza nome in OSM |
 | DTM 5 m (LiDAR dove disponibile) | Regione del Veneto, IDT (WMS `rv:DTM_RV_5m_3003`) | IODL 2.0 | heightmap del terreno (passo 10 m, media dei valori a 5 m) |
 | Ville Venete (catalogo IRVV) | Regione del Veneto, IDT (WFS `rv:c0802011_villevenete`) | IODL 2.0 | perimetro, nome, secolo e indirizzo delle ville venete: villa padronale e barchesse |
+| Ortofoto AGEA 2024 | Regione del Veneto, IDT (WMS `rv:ortofoto_agea_2024`) | IODL 2.0 | texture reale di ogni tetto, colore, forma del tetto; scaricata da `fetch-ortho.mjs` e ritagliata in `data/roofs/` da `build-roofs.py` |
 | Numeri civici | ANNCSU tramite OpenAddresses `it/countrywide`, letto dal tema *addresses* di Overture Maps | CC-BY 4.0 | civici reali, associati all'edificio che li contiene o al più vicino |
 | Altimetria di riserva | Terrarium / AWS Open Data (SRTM, EU-DEM) | pubblico | solo dove manca il DTM regionale |
 
@@ -48,7 +54,9 @@ I nomi delle vie ANNCSU (in maiuscolo) vengono ricondotti alla grafia OSM confro
 `world.json` contiene in `stats` i conteggi di ogni fonte. Gli edifici aggiunti dal DBT hanno `src: "ctrn"`, i civici ANNCSU `src: "anncsu"` e le strade con nome regionale `nv: 1`.
 
 ## Limiti dei dati
-- **Altezze e tetti sono ancora stimati** dal tipo di edificio e dai piani. Il DBT regionale online non ha le quote di gronda, e il DSM LiDAR a 2 m della Regione copre solo l'area di Cortina.
+- **Altezze e numero di piani sono ancora stimati** dal tipo di edificio. Il DBT regionale online non ha le quote di gronda e il DSM LiDAR a 2 m della Regione copre solo l'area di Cortina. Ho provato a ricavarle dalla lunghezza delle ombre nell'ortofoto, ma alberi, siepi e terreni scuri rendono la misura troppo incerta.
+- **Colori dei muri, finestre e porte non vengono da foto reali**: le foto stradali (Mapillary, KartaView, Panoramax) non erano raggiungibili dalla rete usata per la build, e Mapillary richiede comunque una chiave d'accesso. Le facciate restano ricostruite per tipo di edificio, epoca e materiale OSM.
+- L'ortofoto non è una vera ortofoto dei tetti: sugli edifici alti il tetto è leggermente spostato dalla prospettiva, e le ombre degli alberi sui tetti sono stampate nella foto.
 - Oggi nessuno dei 1.359 alberi mappati in OSM nel comune ha la specie: è sempre dedotta dal contesto (il generatore userà i tag non appena verranno aggiunti). Anche i marciapiedi sono taggati su poche strade e altrove vengono stimati.
 - Il DBT è aggiornato al 2008–2010: alcuni annessi aggiunti potrebbero non esistere più.
 - Restano circa 175 civici stimati, sulle vie dove l'ANNCSU non ha numeri. Sono in corsivo nella mappa.
@@ -57,10 +65,13 @@ I nomi delle vie ANNCSU (in maiuscolo) vengono ricondotti alla grafia OSM confro
 ## Sviluppo
 ```bash
 npm install
-pip install pyarrow  # serve solo a fetch-overture.py
+pip install pyarrow numpy pillow  # pyarrow per fetch-overture.py, numpy e pillow per build-roofs.py
 npm run fetch        # scarica in data/raw/ OSM, DEM Terrarium, dati Regione Veneto (edifici, strade, DTM) e civici Overture/ANNCSU
                      # (anche separatamente: npm run fetch-osm | fetch-veneto | fetch-overture)
 npm run build-data   # genera data/world.json e data/height.bin
+npm run fetch-ortho  # scarica l'ortofoto AGEA 2024 attorno agli edifici (serve world.json, ~130 MB in data/raw/ortho)
+npm run build-roofs  # allinea le foto, riconosce la forma dei tetti e crea l'atlante data/roofs/roofs-N.jpg
+                     # (npm run build = build-data + build-roofs)
 npm run vendor       # copia three.js, Leaflet ed earcut in js/vendor/
 npm run serve        # http://localhost:8080
 npm test             # test end-to-end con Playwright (gioca tutta la campagna)
@@ -70,7 +81,7 @@ npm test             # test end-to-end con Playwright (gioca tutta la campagna)
 Il workflow `.github/workflows/pages.yml` pubblica il sito su GitHub Pages a ogni push su `main`. Per attivarlo vai in Settings → Pages → Source: **GitHub Actions**.
 
 ## Crediti
-Dati © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Edifici, grafo stradale, catalogo delle Ville Venete (IRVV) e DTM 5 m: © Regione del Veneto – Infrastruttura Dati Territoriali (IODL 2.0). Numeri civici: ANNCSU (ISTAT – Agenzia delle Entrate) tramite [OpenAddresses](https://openaddresses.io) e [Overture Maps Foundation](https://overturemaps.org) (CC-BY 4.0). Altimetria di riserva: Terrarium / AWS Open Data (SRTM, EU-DEM). Librerie: three.js, Leaflet, earcut e Trystero (licenze MIT/BSD/ISC).
+Dati © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Edifici, grafo stradale, catalogo delle Ville Venete (IRVV), ortofoto AGEA 2024 e DTM 5 m: © Regione del Veneto – Infrastruttura Dati Territoriali (IODL 2.0). Numeri civici: ANNCSU (ISTAT – Agenzia delle Entrate) tramite [OpenAddresses](https://openaddresses.io) e [Overture Maps Foundation](https://overturemaps.org) (CC-BY 4.0). Altimetria di riserva: Terrarium / AWS Open Data (SRTM, EU-DEM). Librerie: three.js, Leaflet, earcut e Trystero (licenze MIT/BSD/ISC).
 
 ## Multiplayer: chi è la spia?
 Nella schermata iniziale attiva **🌐 Multiplayer**, scegli un nome e una stanza. Puoi anche condividere un link con `?room=nome`. Tutti quelli nella stessa stanza si vedono come piccioni nella mappa, con il nome sopra la testa. La connessione è **P2P (WebRTC)**: la segnalazione passa per relay Nostr pubblici tramite [Trystero](https://github.com/dmotz/trystero), quindi funziona su GitHub Pages senza server.

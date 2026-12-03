@@ -329,6 +329,7 @@ for (const b of buildings) {
     }[k] || 'h';
   }
   b.k = k; b.h = r1(h); b.lv = lv; b.r = roof;
+  if (t['roof:shape']) b.rT = 1; // forma del tetto dal tag OSM: build-roofs.py non la cambia
   LEV[k] = (LEV[k] || 0) + 1;
 }
 console.log('tipi edificio', JSON.stringify(LEV));
@@ -842,6 +843,21 @@ if (fs.existsSync(OV)) {
     if (best) {
       a.b = 1;
       linked++;
+      // punto d'accesso ANNCSU (cancello o portone del civico): orienta la porta d'ingresso
+      if (!best.ap) {
+        let de = bd;
+        if (bd === 0) {
+          de = 1e9;
+          for (let i = 0, n = best.p.length; i < n; i += 2) {
+            const j = (i + 2) % n;
+            const ax = best.p[i], az = best.p[i + 1], vx = best.p[j] - ax, vz = best.p[j + 1] - az;
+            const t = Math.max(0, Math.min(1, ((p.x - ax) * vx + (p.z - az) * vz) / (vx * vx + vz * vz || 1)));
+            de = Math.min(de, Math.hypot(p.x - ax - vx * t, p.z - az - vz * t));
+          }
+        }
+        // i punti nel mezzo dell'edificio non dicono da che lato è l'ingresso
+        if (bd > 0 || de < 3) { best.ap = [r1(p.x), r1(p.z)]; STATS.accessPoints = (STATS.accessPoints || 0) + 1; }
+      }
       if (!best.a) best.a = [s, p.n];
       best.st = best.st || s;
       if (bd > 0) { const [cx, cz] = centerOf(best.p); a.x = r1(cx); a.z = r1(cz); }
