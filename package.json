@@ -12,10 +12,11 @@
     "fetch-ortho": "NODE_USE_ENV_PROXY=1 node scripts/fetch-ortho.mjs",
     "build-data": "node scripts/build-data.mjs",
     "build-roofs": "python3 scripts/build-roofs.py",
-    "build": "node scripts/build-data.mjs && python3 scripts/build-roofs.py",
+    "build": "node scripts/build-data.mjs && python3 scripts/build-roofs.py && python3 scripts/apply-facades.py",
     "vendor": "node scripts/vendor.mjs",
     "serve": "python3 -m http.server 8080",
-    "test": "node tests/e2e.mjs"
+    "test": "node tests/e2e.mjs",
+    "apply-facades": "python3 scripts/apply-facades.py"
   },
   "devDependencies": {
     "earcut": "3.0.1",

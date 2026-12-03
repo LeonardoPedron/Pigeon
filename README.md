@@ -5,6 +5,7 @@ Gioco 3D nel browser (HTML, CSS e JavaScript con three.js). Sei **P-77**, un pic
 ## Novità: tetti e ingressi reali
 - **Ogni tetto ha la sua foto aerea**: i tetti di tutti gli edifici sono rivestiti con l'ortofoto AGEA 2024 della Regione del Veneto (25–60 cm per pixel). Si vedono i coppi veri con il loro colore, i lucernari, i comignoli, i pannelli solari e le terrazze. Le impronte OSM sono riallineate alla foto edificio per edificio (in media sono spostate di circa 1 m). Da vicino la foto è arricchita dal disegno dei coppi.
 - **Forma del tetto letta dalla foto**: la luce diversa sulle falde (sole da sud) rivela se un tetto è a padiglione, a capanna con il colmo sul lato lungo o su quello corto, oppure piano. La forma ricavata sostituisce quella stimata a caso; restano invariati i tetti con `roof:shape` in OSM e quelli dove la foto non è chiara.
+- **Colori reali delle facciate da Mapillary**: la GitHub Action *Facciate da Mapillary* scarica le foto stradali di Mapillary attorno agli edifici, sceglie per ogni facciata le foto più frontali e senza ostacoli, proietta la facciata nella foto e ne ricava il colore dell'intonaco (scartando cielo, vegetazione e finestre). Il risultato va in `data/facades.json` e nel campo `c` degli edifici. Richiede il secret `MAPILLARY_TOKEN` nel repository.
 - **Porte dove sono davvero**: l'ingresso principale è sul lato dell'edificio rivolto verso il punto d'accesso del civico ANNCSU (cancello o portone) o verso l'`entrance` di OSM, invece che verso la strada più vicina.
 
 ## Novità: edifici, negozi, alberi, piazze e strade più fedeli
@@ -44,6 +45,7 @@ WASD/frecce per muoversi · mouse per la visuale · Spazio per decollare/salire 
 | DTM 5 m (LiDAR dove disponibile) | Regione del Veneto, IDT (WMS `rv:DTM_RV_5m_3003`) | IODL 2.0 | heightmap del terreno (passo 10 m, media dei valori a 5 m) |
 | Ville Venete (catalogo IRVV) | Regione del Veneto, IDT (WFS `rv:c0802011_villevenete`) | IODL 2.0 | perimetro, nome, secolo e indirizzo delle ville venete: villa padronale e barchesse |
 | Ortofoto AGEA 2024 | Regione del Veneto, IDT (WMS `rv:ortofoto_agea_2024`) | IODL 2.0 | texture reale di ogni tetto, colore, forma del tetto; scaricata da `fetch-ortho.mjs` e ritagliata in `data/roofs/` da `build-roofs.py` |
+| Foto stradali | [Mapillary](https://www.mapillary.com) (API Graph) | CC-BY-SA 4.0 | colore reale delle facciate, ricavato da `fetch-mapillary.py` nella GitHub Action |
 | Numeri civici | ANNCSU tramite OpenAddresses `it/countrywide`, letto dal tema *addresses* di Overture Maps | CC-BY 4.0 | civici reali, associati all'edificio che li contiene o al più vicino |
 | Altimetria di riserva | Terrarium / AWS Open Data (SRTM, EU-DEM) | pubblico | solo dove manca il DTM regionale |
 
@@ -81,7 +83,7 @@ npm test             # test end-to-end con Playwright (gioca tutta la campagna)
 Il workflow `.github/workflows/pages.yml` pubblica il sito su GitHub Pages a ogni push su `main`. Per attivarlo vai in Settings → Pages → Source: **GitHub Actions**.
 
 ## Crediti
-Dati © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Edifici, grafo stradale, catalogo delle Ville Venete (IRVV), ortofoto AGEA 2024 e DTM 5 m: © Regione del Veneto – Infrastruttura Dati Territoriali (IODL 2.0). Numeri civici: ANNCSU (ISTAT – Agenzia delle Entrate) tramite [OpenAddresses](https://openaddresses.io) e [Overture Maps Foundation](https://overturemaps.org) (CC-BY 4.0). Altimetria di riserva: Terrarium / AWS Open Data (SRTM, EU-DEM). Librerie: three.js, Leaflet, earcut e Trystero (licenze MIT/BSD/ISC).
+Dati © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Edifici, grafo stradale, catalogo delle Ville Venete (IRVV), ortofoto AGEA 2024 e DTM 5 m: © Regione del Veneto – Infrastruttura Dati Territoriali (IODL 2.0). Colori delle facciate ricavati da foto © contributori di [Mapillary](https://www.mapillary.com) (CC-BY-SA 4.0). Numeri civici: ANNCSU (ISTAT – Agenzia delle Entrate) tramite [OpenAddresses](https://openaddresses.io) e [Overture Maps Foundation](https://overturemaps.org) (CC-BY 4.0). Altimetria di riserva: Terrarium / AWS Open Data (SRTM, EU-DEM). Librerie: three.js, Leaflet, earcut e Trystero (licenze MIT/BSD/ISC).
 
 ## Multiplayer: chi è la spia?
 Nella schermata iniziale attiva **🌐 Multiplayer**, scegli un nome e una stanza. Puoi anche condividere un link con `?room=nome`. Tutti quelli nella stessa stanza si vedono come piccioni nella mappa, con il nome sopra la testa. La connessione è **P2P (WebRTC)**: la segnalazione passa per relay Nostr pubblici tramite [Trystero](https://github.com/dmotz/trystero), quindi funziona su GitHub Pages senza server.

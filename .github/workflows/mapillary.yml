@@ -1,0 +1,53 @@
+name: Facciate da Mapillary
+
+# Scarica le foto stradali di Mapillary attorno agli edifici di Rovolon, ne ricava il colore
+# reale delle facciate (scripts/fetch-mapillary.py) e lo salva nel branch (data/facades.json e
+# data/world.json). Serve il secret del repository MAPILLARY_TOKEN (token "client" Mapillary).
+on:
+  workflow_dispatch:
+  push:
+    branches: [ccr-25ead637-hj9a2l]
+    paths:
+      - scripts/fetch-mapillary.py
+      - scripts/apply-facades.py
+      - .github/workflows/mapillary.yml
+      - .github/mapillary-run
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mapillary
+  cancel-in-progress: false
+
+jobs:
+  facciate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy pillow
+      - name: Colore delle facciate dalle foto Mapillary
+        env:
+          MAPILLARY_TOKEN: ${{ secrets.MAPILLARY_TOKEN }}
+        run: |
+          mkdir -p tests/mapillary-debug
+          if [ -z "$MAPILLARY_TOKEN" ]; then
+            echo "ERRORE: manca il secret MAPILLARY_TOKEN nel repository" | tee tests/mapillary-debug/log.txt
+            exit 1
+          fi
+          python3 scripts/fetch-mapillary.py
+          python3 scripts/apply-facades.py | tee -a tests/mapillary-debug/log.txt
+      - name: Salva il risultato nel branch
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f tests/mapillary-debug data/facades.json data/world.json 2>/dev/null || git add -f tests/mapillary-debug
+          git commit -m "Facciate da Mapillary: risultato dell'elaborazione automatica" || exit 0
+          for i in 1 2 3; do git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && break; sleep 5; done
