@@ -1,0 +1,1 @@
+ERRORE: manca il secret MAPILLARY_TOKEN nel repository
